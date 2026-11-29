@@ -4,6 +4,9 @@ import numpy as np
 from dotenv import load_dotenv
 from supabase import create_client
 
+from pipeline.transform.increment import increment_load
+
+
 def transform_and_load_to_gold():
     # 1. Authenticates securely with live Supabase project.
     # 2. Pulls historical time-series snapshot rows from raw tables.
@@ -26,22 +29,18 @@ def transform_and_load_to_gold():
     # 3. Download the raw tracking records Gaby is inserting
     print("Querying raw input logs straight from Supabase cloud database...")
     response = supabase.schema("raw").table("stations_raw").select("*").execute()
-    df = pd.DataFrame(response.data)
+    raw_df = pd.DataFrame(response.data)
     
-    if df.empty:
+    if raw_df.empty:
         print("Warning: Target database raw input table is currently empty.")
-        return df
+        return raw_df
 
     # 4. Only handle data that has not yet been transformed
-    keys = ["station_id", "collected_at"]
-    gold_response = supabase.schema("gold").table("enriched_bks").select("station_id,collected_at").execute()
-    gold_df = pd.DataFrame(gold_response.data, columns=keys)
-    already_done = set(zip(gold_df["station_id"], gold_df["collected_at"]))
+    new_rows = increment_load(supabase, response.data)
+    new_keys = {(row["station_id"], row["collected_at"]) for row in new_rows}
 
-    if "collected_at" in df.columns:
-        df["is_new"] = [key not in already_done for key in zip(df["station_id"], df["collected_at"])]
-    else:
-        df["is_new"] = True
+    df = raw_df
+    df["is_new"] = [key in new_keys for key in zip(df["station_id"], df["collected_at"])]
     
     # 5. Handle Data Quality & Cleansing Rules (Drop missing tracking IDs or GPS coordinates)
     df = df.dropna(subset=['lat', 'lon', 'station_id'])
@@ -129,7 +128,7 @@ def transform_and_load_to_gold():
                     "rolling_avg_score"]
     gold_columns = [column for column in GOLD_COLUMNS if column in df.columns]
 
-    new_df = df    
+    new_df = df[df["is_new"]]   
     if new_df.empty:
         print("No new raw rows to transform.")
         return df
