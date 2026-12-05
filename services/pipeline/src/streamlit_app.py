@@ -26,7 +26,7 @@ try:
     if not response.data:
         st.warning("The database table connected successfully, but contains no records.")
         st.stop()
-    df = pd.DataFrame(response.data)
+    enrich_bks = pd.DataFrame(response.data)
 
     # Fetch LLM enrichment table and left-join with enriched_bks on station_id
     enrich_response = (supabase
@@ -36,13 +36,15 @@ try:
                        .execute())
     
     if enrich_response.data:
-        enrich_df = pd.DataFrame(enrich_response.data)
-        df = df.merge(enrich_df, on="station_id", how="left")
+        enrich_station = pd.DataFrame(enrich_response.data)
+        whole_df = enrich_bks.merge(enrich_station, on="station_id", how="left")
 
 except Exception as e:
     st.error("Data Source Connection Failure")
     st.info(f"Could not connect to Supabase backend: {e}")
     st.stop()  # Safely halts app layout rendering to protect against layout crashes
+
+df = whole_df.sort_values(by=['station_id', 'collected_at']).drop_duplicates(subset="station_id", keep="last")
 
 # Create Header
 st.title("Bay Area Bike Rental Data")
@@ -85,50 +87,63 @@ df["text"] = ("<br>Ebikes:" + df['num_ebikes_available'].astype(str) +
 
 # Safely fillna("") before concatenating strings so un-enriched stations don't crash or display 'NaN' in the map hover tooltip
 
-if "enrichment_summary" in df.columns:
-    summaries = df["enrichment_summary"].fillna("Not yet enriched")
-    df["text"] += "<br>LLM Summary: " + summaries.astype(str)
+# if "enrichment_summary" in df.columns:
+#     summaries = df["enrichment_summary"].fillna("Not yet enriched")
+#     df["text"] += "<br>LLM Summary: " + summaries.astype(str)
 
-try:
-    # use the modern Plotly 7.0+ method
-    map_fig = px.scatter_map(df,
-        lon = df["lon"],
-        lat = df["lat"],
-        hover_name="name",
-        text = df['text'],
-        color = df['num_bikes_available'],
-        color_continuous_scale="Viridis",
-        zoom=11
-    )
-except AttributeError:
-    # Legacy fallback for Plotly 5.x/6.x environments
-    map_fig = px.scatter_mapbox(df,
-        lon=df["lon"],
-        lat=df["lat"],
-        hover_name="name",
-        text=df['text'],
-        color=df['num_bikes_available'],
-        color_continuous_scale="Viridis",
-        mapbox_style="carto-positron",
-        zoom=11
-    )
 
-st.plotly_chart(map_fig)
+# use the modern Plotly 7.0+ method
+map_fig = px.scatter_map(df,
+    lon = "lon",
+    lat = "lat",
+    center={"lat": 37.7749, "lon": -122.4194},
+    hover_name="name",
+    hover_data={"num_ebikes_available": True, 
+                "num_manual_bikes_available": True,
+                "lat": False, 
+                "lon": False},
+    color = "num_bikes_available",
+    color_continuous_scale="Viridis",
+    labels={"num_bikes_available": "Bikes Available",
+            "num_ebikes_available": "Ebikes",
+            "num_manual_bikes_available": "Manual Bikes"},
+    zoom=11
+)
+# except AttributeError:
+#     # Legacy fallback for Plotly 5.x/6.x environments
+#     map_fig = px.scatter_map(df,
+#         lon="lon",
+#         lat="lat",
+#         hover_name="name",
+#         hover_data={"num_ebikes_available": True, 
+#                     "num_manual_bikes_available": True,
+#                     "lat": False, 
+#                     "lon": False},
+#         color="num_bikes_available",
+#         color_continuous_scale="Viridis",
+#         labels={"num_bikes_available": "Bikes Available",
+#                 "num_ebikes_available": "Ebikes",
+#                 "num_manual_bikes_available": "Manual Bikes"},
+#         # mapbox_style="carto-positron",
+#         zoom=11
+#     )
+
+st.plotly_chart(map_fig, use_container_width=True)
 
 # Rolling Averages Bar Chart
 st.subheader("Rolling Averages")
 rolling1 = px.bar(df,
               x = "name",
               y = "rolling_avg_score",
-              labels = {"name": "Station Name", "rolling_avg_score": "Rolling Average Score"}
+              labels = {"name": "Station Name", 
+                        "rolling_avg_score": "Rolling Average Score"}
               )
 st.plotly_chart(rolling1,use_container_width=True)
 
 ## Get top and bottom Rolling averages
 col1,col2 = st.columns(2)
-sorted_df = df.sort_values(by=['station_id', 'collected_at']).drop_duplicates(subset="station_id", keep="last")
-top_roll = sorted_df.nlargest(10,'rolling_avg_score')
-bottom_roll = sorted_df[sorted_df['rolling_avg_score'] > 0].nsmallest(10, 'rolling_avg_score')
+top_roll = df.nlargest(10,'rolling_avg_score')
+bottom_roll = df[df['rolling_avg_score'] > 0].nsmallest(10, 'rolling_avg_score')
 
 with col1:
         st.subheader('Top Rolling Averages')
@@ -169,7 +184,7 @@ with col3:
 with col4:
     st.subheader("Manual vs. EBike Rental Rate")
     # Aggregate trends safely
-    bike_count = df.groupby('collected_at').agg({
+    bike_count = whole_df.groupby('collected_at').agg({
         "num_ebikes_available": "sum", 
         "num_manual_bikes_available": "sum"
     }).reset_index()
