@@ -87,46 +87,48 @@ df["text"] = ("<br>Ebikes:" + df['num_ebikes_available'].astype(str) +
 
 # Safely fillna("") before concatenating strings so un-enriched stations don't crash or display 'NaN' in the map hover tooltip
 
-# if "enrichment_summary" in df.columns:
-#     summaries = df["enrichment_summary"].fillna("Not yet enriched")
-#     df["text"] += "<br>LLM Summary: " + summaries.astype(str)
+if "enrichment_summary" in df.columns:
+    summaries = df["enrichment_summary"].fillna("Not yet enriched")
+    df["text"] += "<br>LLM Summary: " + summaries.astype(str)
 
 
 # use the modern Plotly 7.0+ method
-map_fig = px.scatter_map(df,
-    lon = "lon",
-    lat = "lat",
-    center={"lat": 37.7749, "lon": -122.4194},
-    hover_name="name",
-    hover_data={"num_ebikes_available": True, 
-                "num_manual_bikes_available": True,
-                "lat": False, 
-                "lon": False},
-    color = "num_bikes_available",
-    color_continuous_scale="Viridis",
-    labels={"num_bikes_available": "Bikes Available",
-            "num_ebikes_available": "Ebikes",
-            "num_manual_bikes_available": "Manual Bikes"},
-    zoom=11
-)
-# except AttributeError:
-#     # Legacy fallback for Plotly 5.x/6.x environments
-#     map_fig = px.scatter_map(df,
-#         lon="lon",
-#         lat="lat",
-#         hover_name="name",
-#         hover_data={"num_ebikes_available": True, 
-#                     "num_manual_bikes_available": True,
-#                     "lat": False, 
-#                     "lon": False},
-#         color="num_bikes_available",
-#         color_continuous_scale="Viridis",
-#         labels={"num_bikes_available": "Bikes Available",
-#                 "num_ebikes_available": "Ebikes",
-#                 "num_manual_bikes_available": "Manual Bikes"},
-#         # mapbox_style="carto-positron",
-#         zoom=11
-#     )
+try:
+    map_fig = px.scatter_map(df,
+        lon = "lon",
+        lat = "lat",
+        center={"lat": 37.7749, "lon": -122.4194},
+        hover_name="name",
+        hover_data={"num_ebikes_available": True, 
+                    "num_manual_bikes_available": True,
+                    "lat": False, 
+                    "lon": False,
+                    "enrichment_summary": True},
+        color = "num_bikes_available",
+        color_continuous_scale="Viridis",
+        labels={"num_bikes_available": "Bikes Available",
+                "num_ebikes_available": "Ebikes",
+                "num_manual_bikes_available": "Manual Bikes"},
+        zoom=11
+    )
+except AttributeError:
+    # Legacy fallback for Plotly 5.x/6.x environments
+    map_fig = px.scatter_map(df,
+        lon="lon",
+        lat="lat",
+        hover_name="name",
+        hover_data={"num_ebikes_available": True, 
+                    "num_manual_bikes_available": True,
+                    "lat": False, 
+                    "lon": False},
+        color="num_bikes_available",
+        color_continuous_scale="Viridis",
+        labels={"num_bikes_available": "Bikes Available",
+                "num_ebikes_available": "Ebikes",
+                "num_manual_bikes_available": "Manual Bikes"},
+        # mapbox_style="carto-positron",
+        zoom=11
+    )
 
 st.plotly_chart(map_fig, use_container_width=True)
 
@@ -135,6 +137,7 @@ st.subheader("Rolling Averages")
 rolling1 = px.bar(df,
               x = "name",
               y = "rolling_avg_score",
+              color_discrete_sequence = ["#440154"],
               labels = {"name": "Station Name", 
                         "rolling_avg_score": "Rolling Average Score"}
               )
@@ -154,6 +157,7 @@ with col1:
             top_roll,
             x="name",
             y="rolling_avg_score",
+            color_discrete_sequence= ["#414487"],
             labels={"name": "Station Name", "rolling_avg_score": "Rolling Average Score"}
         )
         st.plotly_chart(top_fig, use_container_width=True)
@@ -164,6 +168,7 @@ with col2:
             bottom_roll,
             x="name",
             y="rolling_avg_score",
+            color_discrete_sequence= ["#2A788E"],
             labels={"name": "Station Name", "rolling_avg_score": "Rolling Average Score"}
         )
         st.plotly_chart(bottom_fig, use_container_width=True)
@@ -177,6 +182,7 @@ with col3:
     health_fig = px.histogram(
         df,
         x="availability_status",
+        color_discrete_sequence= ["#22A884"],
         labels={"availability_status": "Availability Status"}
     )
     st.plotly_chart(health_fig, use_container_width=True)
@@ -193,10 +199,11 @@ with col4:
         bike_count,
         x="collected_at",
         y=['num_ebikes_available', 'num_manual_bikes_available'],
+        color_discrete_sequence= ["#7AD151", "#FDE725"],
         labels={"collected_at": "Collected At", "value": "Bikes Available", "variable": "Bike Type"}
     )
     st.plotly_chart(bike_fig, use_container_width=True)
 
 # --- Raw Data Table View ---
 st.subheader("Raw Data View")
-st.dataframe(df, use_container_width=True)
+st.dataframe(whole_df, use_container_width=True)
