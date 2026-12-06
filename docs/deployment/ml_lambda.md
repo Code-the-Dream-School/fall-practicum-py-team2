@@ -3,92 +3,77 @@
 
 ## 1. Overview
 
-The goal of this task is to deploy our existing Random Forest model
-from Sprint 3 (KAN-28) using an AWS Lambda container image.
+The goal of this task is to deploy our Random Forest model
+from Sprint 3 (KAN-28) to AWS Lambda using a Docker container.
 
-The model predicts whether bike availability at a station will:
+The model predicts whether bike availability at each station will:
 
 - Increase
 - Decrease
 - Remain unchanged
 
-We are reusing the existing trained model without retraining it.
+We are using the existing trained model without retraining it.
 
-We chose a Docker container because our ML dependencies are large.
-AWS Lambda supports ZIP packages up to 250 MB uncompressed and
-container images up to 10 GB uncompressed.
+We chose Docker because our ML dependencies are large.
+AWS Lambda supports ZIP packages up to 250 MB uncompressed
+and container images up to 10 GB uncompressed.
 
 ## 2. System Architecture
 
-The ML Lambda runs separately from the existing ingestion and
-enrichment Lambda functions.
-
 ```mermaid
 flowchart TD
-    A[GBFS Bike Share API] --> B[Ingestion Lambda]
+    A[Bike Share API] --> B[Ingestion Lambda]
     B --> C[(Supabase Raw Tables)]
     C --> D[ML Lambda Container]
     E[Parameter Store] --> D
     F[Amazon ECR] --> D
-    D --> G[Preparing ML Features]
-    G --> H[Loading ML Model]
-    H --> I[Generating Predictions]
-    I --> J[Lambda Response]
-    D --> K[CloudWatch Logs]
+    G[Manual Invocation] --> D
+    D --> H[Preparing ML Features]
+    H --> I[Loading ML Model]
+    I --> J[Generating Predictions]
+    J --> K[JSON Response]
+    D --> L[CloudWatch Logs]
 ```
 
-The ML Lambda retrieves recent station data from Supabase,
-prepares the ML features, loads the trained model, and returns
-predictions.
+The ML Lambda reads recent station data from Supabase,
+prepares the features, loads the model, and returns predictions.
 
-It does not modify the existing Raw or Gold database tables.
+It does not modify the existing database tables.
 
 ## 3. Project Files
 
 | File | Purpose |
 | --- | --- |
-| Dockerfile.ml | Building the ML container image |
+| Dockerfile.ml | Building the Docker image |
 | Dockerfile.ml.dockerignore | Excluding unnecessary files |
 | requirements-ml.txt | Defining ML dependencies |
 | ml_lambda_handler.py | Handling Lambda execution |
 | bike_availability_model.joblib | Storing the trained model |
 | load_training_data.py | Retrieving station history |
 | transform_ml.py | Preparing data and generating predictions |
-| train_model.py | Loading and using the ML model |
+| train_model.py | Loading the model |
 
-Four test files were also added:
-
-- test_load_training_data.py
-- test_transform_ml.py
-- test_ml_lambda_handler.py
-- test_ml_container.py
-
-The root requirements.txt and GitHub Actions workflow were updated
-to support local and CI testing.
+We also added four test files and updated the GitHub Actions
+workflow to support ML testing.
 
 ## 4. Building the Docker Image
 
-The Dockerfile uses the official AWS Lambda Python 3.12 base image.
+The Dockerfile uses the AWS Lambda Python 3.12 base image.
 
-It performs the following steps:
+The main steps are:
 
-- Installing the required Python dependencies.
+- Installing Python dependencies.
 - Copying the pipeline source code.
 - Copying the Lambda handler.
-- Copying the trained ML model.
+- Copying the trained model.
 - Defining the Lambda entry point.
 
-The main dependencies include pandas, NumPy, SciPy,
-scikit-learn, joblib, Supabase, and boto3.
-
-Dependency versions are defined in requirements-ml.txt.
-
-The Docker ignore file excludes environment files, Python cache,
-local datasets, and documentation.
+The Docker ignore file excludes environment files,
+Python cache, local datasets, and documentation.
 
 ### Build Command
 
-From the project root directory, run:
+From the project root, run:
 
 ```bash
 docker buildx build \
@@ -102,54 +87,27 @@ docker buildx build \
 
 ### Build Results
 
-The Docker image was successfully built on December 4, 2026.
-
 | Property | Result |
 | --- | --- |
-| Image name | bks-ml-lambda:local |
-| Operating system | Linux |
-| Architecture | AMD64 |
 | Python version | 3.12 |
+| Architecture | Linux AMD64 |
 | Local disk usage | 1.33 GB |
-| Reported content size | 327 MB |
-| Build duration | Approximately 29 minutes |
+| ECR image size | Approximately 327 MB |
+| Build time | Approximately 29 minutes |
 | Status | Successful |
 
-The local disk usage is not the exact AWS Lambda
-uncompressed image size.
+## 5. ML Model and Predictions
 
-## 5. ML Model and Prediction Process
-
-### Loading the Model
-
-The trained model is included in the Docker image at:
+The trained model is stored inside the container at:
 
 ```text
 /var/task/models/bike_availability_model.joblib
 ```
 
-The Lambda handler checks whether the model exists before
-generating predictions.
+The model is loaded using joblib and uses 10 input features.
 
-The existing load_model() function uses joblib to load
-the trained Random Forest model.
-
-The model contains 100 estimators and uses 10 input features.
-
-### Improving Data Retrieval
-
-The original ML pipeline retrieves the complete station history.
-
-To avoid downloading unnecessary records, we added an optional
-timestamp filter to load_raw_history().
-
-```python
-# Filtering records by timestamp when provided
-if since is not None:
-    query = query.gte("last_reported", since)
-```
-
-The Lambda retrieves the last 20 minutes of station observations.
+To reduce data transfer, the Lambda retrieves only the last
+20 minutes of station history.
 
 ```python
 predictions_df = run_complete_gold_to_ml(
@@ -160,83 +118,31 @@ predictions_df = run_complete_gold_to_ml(
 )
 ```
 
-This helps reduce data transfer and unnecessary processing.
+The prediction process includes:
 
-The existing training workflow can still retrieve the complete
-history without using the optional filter.
-
-### Prediction Workflow
-
-1. Loading recent station observations from Supabase.
-2. Standardizing timestamps to UTC.
-3. Removing duplicate station reports.
-4. Calculating historical bike availability changes.
-5. Preparing the 10 required ML features.
+1. Loading recent station data.
+2. Standardizing timestamps.
+3. Removing duplicate reports.
+4. Calculating bike availability changes.
+5. Preparing ML features.
 6. Loading the trained model.
 7. Generating predictions.
-8. Keeping the latest fresh prediction for each station.
 
-Only predictions based on station reports between 0 and
-10 minutes old are returned.
+Only station reports between 0 and 10 minutes old are used
+for live predictions.
 
-### Example Response
+Predictions are returned as JSON and are not currently
+saved to Supabase.
 
-The following response was generated during local Docker testing
-using simulated station data and the actual trained model:
+## 6. AWS Deployment and Security
 
-```json
-{
-    "status": "ok",
-    "prediction_count": 1,
-    "predictions": [
-        {
-            "station_id": "101",
-            "predicted_change": "Unchanged"
-        }
-    ]
-}
-```
-
-Predictions are currently returned in the Lambda response
-without being saved to Supabase.
-
-## 6. AWS Security and Deployment
-
-### Parameter Store and IAM
-
-The ML Lambda will reuse the existing SecureString parameters:
-
-- /bks/SUPABASE_URL
-- /bks/SUPABASE_KEY
-
-The handler uses boto3 to retrieve and decrypt the credentials
-at runtime.
-
-Credentials are not hardcoded or intentionally included
-in the Docker image.
-
-The proposed IAM execution role is bks-ml-lambda-role.
-
-The role should include:
-
-- Trusting the lambda.amazonaws.com service.
-- AWSLambdaBasicExecutionRole for CloudWatch logging.
-- ssm:GetParameter permission for the two required parameters.
-- Restricted kms:Decrypt permission if required.
-
-The Parameter Store permissions should be limited to:
-
-```text
-arn:aws:ssm:us-east-2:<ACCOUNT_ID>:parameter/bks/SUPABASE_URL
-arn:aws:ssm:us-east-2:<ACCOUNT_ID>:parameter/bks/SUPABASE_KEY
-```
-
-### Proposed AWS Configuration
+### AWS Configuration
 
 | Configuration | Value |
 | --- | --- |
 | Region | us-east-2 (Ohio) |
 | ECR repository | bks-ml-lambda |
+| Image tag | v1 |
 | Lambda function | bks-ml-lambda |
 | Package type | Container image |
 | Architecture | x86_64 |
@@ -244,20 +150,43 @@ arn:aws:ssm:us-east-2:<ACCOUNT_ID>:parameter/bks/SUPABASE_KEY
 | Timeout | 120 seconds |
 | Ephemeral storage | 512 MB |
 | IAM role | bks-ml-lambda-role |
-| Initial trigger | Manual invocation |
+| Trigger | Manual |
+| CloudWatch retention | 7 days |
+| Status | Active |
 
-These settings are proposed and may change after live testing.
+### Security
 
-### Uploading the Image to Amazon ECR
+The Lambda uses the existing SecureString parameters:
 
-Before creating AWS resources, obtain team approval and verify
-the AWS account.
+- /bks/SUPABASE_URL
+- /bks/SUPABASE_KEY
+
+The credentials are retrieved at runtime using boto3.
+
+The IAM role includes:
+
+- AWSLambdaBasicExecutionRole for CloudWatch logging.
+- ssm:GetParameter for the two required parameters.
+
+No credentials are hardcoded in the source code.
+
+The IAM simulator returned a denial, but the actual Lambda
+successfully retrieved the credentials. No extra permissions
+were added.
+
+### Uploading the Image to ECR
+
+Before creating resources, verify the AWS account,
+team authorization, and budget.
+
+Connecting to AWS:
 
 ```bash
+aws login --region us-east-2
 aws sts get-caller-identity
 ```
 
-Creating the private ECR repository:
+Creating the ECR repository:
 
 ```bash
 aws ecr create-repository \
@@ -267,7 +196,7 @@ aws ecr create-repository \
     --image-scanning-configuration scanOnPush=true
 ```
 
-Authenticating Docker with ECR:
+Authenticating Docker:
 
 ```bash
 aws ecr get-login-password --region us-east-2 \
@@ -277,161 +206,222 @@ aws ecr get-login-password --region us-east-2 \
     ACCOUNT_ID.dkr.ecr.us-east-2.amazonaws.com
 ```
 
-Tagging the image:
+Tagging and uploading the image:
 
 ```bash
 docker tag bks-ml-lambda:local \
     ACCOUNT_ID.dkr.ecr.us-east-2.amazonaws.com/bks-ml-lambda:v1
-```
 
-Uploading the image:
-
-```bash
 docker push \
     ACCOUNT_ID.dkr.ecr.us-east-2.amazonaws.com/bks-ml-lambda:v1
 ```
 
-Replace ACCOUNT_ID with the actual AWS account ID.
+Replace ACCOUNT_ID with the project AWS account ID.
 
-### Creating the Lambda Function
+During deployment, we resolved VPN connectivity and Docker
+credential storage issues. Temporary Docker credentials were
+removed after the upload.
 
-Using the AWS Management Console:
+### Creating the Lambda
 
-1. Opening Lambda in the Ohio region.
-2. Selecting Create function and Container image.
-3. Entering bks-ml-lambda as the function name.
-4. Selecting the uploaded ECR image.
-5. Selecting the x86_64 architecture.
-6. Selecting the approved IAM execution role.
-7. Configuring memory and timeout.
-8. Creating and testing the function.
+After uploading the image and configuring the IAM role,
+we created the Lambda using the AWS CLI.
 
-The Lambda service must have permission to retrieve
-the image from ECR.
+```bash
+aws lambda create-function \
+    --function-name bks-ml-lambda \
+    --package-type Image \
+    --code ImageUri=ACCOUNT_ID.dkr.ecr.us-east-2.amazonaws.com/bks-ml-lambda:v1 \
+    --role arn:aws:iam::ACCOUNT_ID:role/bks-ml-lambda-role \
+    --architectures x86_64 \
+    --memory-size 1024 \
+    --timeout 120 \
+    --ephemeral-storage Size=512 \
+    --region us-east-2
+```
+
+The ECR repository, IAM role, and Lambda already exist.
+They do not need to be created again.
 
 ### Triggering the Lambda
 
-The initial deployment will use manual invocation
-from the AWS Lambda console.
+The ML Lambda is triggered manually after a successful
+ingestion run to make sure fresh data is available.
 
-The function should be tested shortly after a successful
-ingestion run to ensure fresh station data is available.
+```bash
+aws lambda invoke \
+    --function-name bks-ml-lambda \
+    --region us-east-2 \
+    --cli-binary-format raw-in-base64-out \
+    --payload '{}' \
+    response.json \
+    --no-cli-pager
+```
 
-An automatic EventBridge schedule may be considered later
-after team approval.
+No automatic EventBridge schedule was added for the ML Lambda.
 
-No automatic schedule is required for initial testing.
+### Updating the Lambda
 
-### Updating the Deployment
+For future updates, rebuild the Docker image, use a new
+version tag such as v2, and upload it to ECR.
 
-For future updates, rebuild the Docker image, assign a new
-version tag, upload it to ECR, and update the Lambda function.
+Then update the existing Lambda:
+
+```bash
+aws lambda update-function-code \
+    --function-name bks-ml-lambda \
+    --image-uri ACCOUNT_ID.dkr.ecr.us-east-2.amazonaws.com/bks-ml-lambda:v2 \
+    --region us-east-2
+```
 
 Uploading a new image does not automatically update Lambda.
 
-## 7. Testing and Verification
+## 7. Testing and Results
 
-The ML Lambda was tested locally before AWS deployment.
+### Local Testing
 
 | Test | Result |
 | --- | --- |
 | Existing pipeline tests | 45 passed |
 | New ML tests | 18 passed |
 | Total automated tests | 63 passed |
-| Docker image build | Passed |
-| Lambda handler import | Passed |
+| Docker build | Passed |
 | Model loading | Passed |
-| Prediction generation | Passed |
-| Offline container integration | Passed |
-| Dependency compatibility | Passed |
-| Environment file check | Passed |
-| Local dataset exclusion | Passed |
+| Container integration | Passed |
+| Dependency check | Passed |
+| Environment file exclusion | Passed |
 
-### Running Automated Tests
-
-Using Windows Git Bash:
+Running the tests using Windows Git Bash:
 
 ```bash
 PYTHONPATH="services/pipeline/src;services/pipeline" \
 python -m pytest services/pipeline/tests -v
 ```
 
-Checking Docker dependencies:
+### Live AWS Testing
+
+The first invocation skipped predictions because the station
+data was not fresh enough.
+
+After running the ingestion Lambda, we invoked the ML Lambda
+again and successfully generated 375 predictions.
+
+| Prediction | Stations | Percentage |
+| --- | --- | --- |
+| Unchanged | 252 | 67.2% |
+| Decrease | 78 | 20.8% |
+| Increase | 45 | 12.0% |
+| Total | 375 | 100% |
+
+The ingestion collected 379 stations, while the ML Lambda
+retrieved 375. The reason for this difference was not confirmed.
+
+### CloudWatch Results
+
+| Metric | Result |
+| --- | --- |
+| Records downloaded | 375 |
+| Duplicate reports | 0 |
+| ML features | 10 |
+| Predictions | 375 |
+| Execution duration | 3.11 seconds |
+| Initialization duration | 6.70 seconds |
+| Billed duration | 9.815 seconds |
+| Maximum memory used | 336 MB |
+| Memory utilization | 32.8% |
+
+Viewing CloudWatch logs using Windows Git Bash:
 
 ```bash
-docker run --rm --network none \
-    --entrypoint python bks-ml-lambda:local -m pip check
+MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/bks-ml-lambda \
+    --since 3d \
+    --region us-east-2 \
+    --no-cli-pager
 ```
 
-Actual result:
-
-```text
-No broken requirements found.
-```
-
-The offline container test used the actual trained model
-with mocked AWS credentials and simulated Supabase data.
-
-Live AWS and Supabase connectivity have not yet been tested.
-
-### Error Handling
-
-The Lambda logs unexpected execution errors and raises them.
-
-```python
-except Exception:
-    logger.exception("ML Lambda execution failed")
-    raise
-```
-
-This allows AWS to recognize execution failures.
-
-Missing or outdated station data results in skipped predictions
-rather than an execution failure.
+The logs confirmed successful credential retrieval,
+Supabase connectivity, model loading, and prediction generation.
 
 ## 8. Limitations and Cost Management
 
-The existing ML model was trained using a limited dataset.
+### Limitations
+
+The model was trained using a limited dataset.
 
 | Metric | Model | Baseline |
 | --- | --- | --- |
 | Accuracy | 52.7% | 49.7% |
 | Macro F1-score | 43.2% | 22.1% |
 
-KAN-46 focuses on deploying the existing model, not improving
-its accuracy.
+Other limitations include:
 
-The following practices help control AWS costs:
+- Predictions are not saved to Supabase.
+- The Lambda is triggered manually.
+- Fresh station data is required.
+- Live prediction accuracy has not been measured.
+- Joblib uses serial processing in the Lambda environment.
+- The first initialization timed out but succeeded after retrying.
+- The IAM simulator denial was not fully investigated.
 
-- Retrieving only recent station observations.
-- Using manual invocation during initial testing.
-- Avoiding unnecessary scheduled executions.
-- Monitoring Lambda duration and memory usage.
-- Monitoring ECR storage and CloudWatch usage.
-- Reviewing unused resources with the team before cleanup.
+These issues did not prevent successful deployment.
 
-Actual AWS costs and performance improvements have not
-yet been measured.
+### Estimated Costs
 
-## 9. Current Deployment Status
+| Resource | Estimated Cost |
+| --- | --- |
+| ECR storage | $0.033 per month |
+| Lambda compute per similar invocation | $0.000164 |
+| Lambda compute for 1,000 similar invocations | $0.164 |
 
-As of December 4, 2026:
+These are estimates, not actual AWS billing results.
+Other charges and free-tier allowances are not included.
+
+To control costs, we are:
+
+- Retrieving only recent station data.
+- Using manual invocation.
+- Monitoring execution time and memory.
+- Keeping CloudWatch logs for seven days.
+
+Configuring log retention:
+
+```bash
+MSYS_NO_PATHCONV=1 aws logs put-retention-policy \
+    --log-group-name /aws/lambda/bks-ml-lambda \
+    --retention-in-days 7 \
+    --region us-east-2
+```
+
+The retention policy was verified on December 6, 2026.
+
+The existing ingestion and enrichment schedules were not modified.
+
+## 9. Deployment Status
+
+As of December 6, 2026:
 
 - [x] Creating the ML Lambda handler.
 - [x] Improving ML data retrieval.
-- [x] Creating Docker configuration.
-- [x] Building the Docker image.
-- [x] Testing the trained model inside Docker.
-- [x] Passing all 63 local automated tests.
-- [x] Verifying dependencies and file exclusions.
-- [ ] Obtaining team approval for AWS deployment.
-- [ ] Creating the ECR repository.
-- [ ] Configuring the IAM execution role.
-- [ ] Deploying the ML Lambda.
-- [ ] Testing live predictions and CloudWatch logs.
+- [x] Building and testing the Docker image.
+- [x] Passing all 63 local tests.
+- [x] Creating the ECR repository.
+- [x] Uploading the Docker image.
+- [x] Configuring IAM permissions.
+- [x] Deploying the ML Lambda.
+- [x] Testing live predictions.
+- [x] Verifying CloudWatch logs.
+- [x] Configuring seven-day log retention.
+- [x] Updating deployment documentation.
+- [ ] Finalizing the GitHub pull request.
 - [ ] Verifying GitHub Actions.
 
-No new AWS resources have been created for KAN-46 yet.
+## Conclusion
 
-This document will be updated with actual AWS deployment
-results after live testing.
+We successfully deployed our existing ML model to AWS Lambda
+using a Docker container.
+
+The Lambda connected to Supabase, loaded the trained model,
+and generated 375 live predictions.
+
+This deployment allows our ML model to run in the cloud
+without keeping a local computer running.
