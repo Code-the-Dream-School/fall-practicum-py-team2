@@ -6,12 +6,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Install security updates for system packages such as openssl
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-
-# Update Python's own packaging tools
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel
-
 # Copy the app
 COPY services/pipeline/src/streamlit_app.py .
 
