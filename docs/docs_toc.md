@@ -26,6 +26,19 @@ Use these docs for field-level details, schemas, and API artifacts.
 - `reference/openweather_api_overview.md`
 - `reference/openweather_environmental_api_fields_reference.md`
 
+## Deployment
+
+Use these docs when deploying, scheduling, auditing costs, or managing AWS infrastructure.
+
+- `deployment/ingest_lambda.md`
+- `deployment/enrich_lambda.md`
+- `deployment/eventbridge_schedule.md`
+- `deployment/deployment_notes.md`
+- `deployment/ci_cd_deploy.md`
+- `deployment/cost_teardown.md`
+- `deployment/sam_iac.md`
+
+
 ## Milestones
 
 Student-led deliverables and milestones setup for a 6-week course:
