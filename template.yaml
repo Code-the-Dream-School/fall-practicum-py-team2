@@ -1,0 +1,133 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Bay Area Bike Share (BKS) Serverless Pipeline (KAN-47).
+  Defines ingest and LLM enrichment Lambda functions, disabled EventBridge schedules,
+  CloudWatch log groups/alarms, and least-privilege SSM Parameter Store IAM policies.
+
+Parameters:
+  StackPrefix:
+    Type: String
+    Default: bks
+    Description: Prefix for AWS resource names (use bks-sam-test for isolated test stacks).
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues:
+      - ENABLED
+      - DISABLED
+    Description: Initial state for EventBridge schedules (DISABLED by default to prevent unintended costs).
+
+Globals:
+  Function:
+    Runtime: python3.11
+    CodeUri: services/pipeline/
+    MemorySize: 512
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        SSM_PREFIX: /bks
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # 1. Ingest Lambda & Schedule
+  # ---------------------------------------------------------------------------
+  BksIngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${StackPrefix}-ingest-lambda"
+      Handler: lambda_handler.lambda_handler
+      Timeout: 60
+      Description: Extracts Bay Area Bike Share GBFS feeds, loads raw data, and writes Gold snapshots to Supabase.
+      Policies:
+        - Statement:
+            - Sid: ReadSupabaseSSMParameters
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParameters
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_URL"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_KEY"
+      Events:
+        IngestSchedule:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub "${StackPrefix}-ingest-schedule"
+            Description: Trigger BKS ingest Lambda every 4 hours
+            ScheduleExpression: rate(4 hours)
+            State: !Ref ScheduleState
+            Input: '{"source": "eventbridge"}'
+
+  BksIngestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${StackPrefix}-ingest-lambda"
+      RetentionInDays: 7
+
+  # ---------------------------------------------------------------------------
+  # 2. LLM Station Enrichment Lambda & Schedule
+  # ---------------------------------------------------------------------------
+  BksEnrichFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${StackPrefix}-enrich-lambda"
+      Handler: enrich_lambda_handler.lambda_handler
+      Timeout: 180
+      Description: Idempotently enriches un-enriched BKS stations in Supabase using LLM APIs.
+      Policies:
+        - Statement:
+            - Sid: ReadEnrichmentSSMParameters
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParameters
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_URL"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_KEY"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/GEMINI_API_KEY"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/OPENAI_API_KEY"
+      Events:
+        EnrichSchedule:
+          Type: ScheduleV2
+          Properties:
+            Name: !Sub "${StackPrefix}-enrich-schedule"
+            Description: Trigger BKS LLM enrichment Lambda in idempotent batches
+            ScheduleExpression: rate(4 hours)
+            State: !Ref ScheduleState
+            Input: '{"source": "eventbridge", "batch_size": 10}'
+
+  BksEnrichLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${StackPrefix}-enrich-lambda"
+      RetentionInDays: 7
+
+  # ---------------------------------------------------------------------------
+  # 3. CloudWatch Error Alarm for Ingest Lambda
+  # ---------------------------------------------------------------------------
+  BksIngestErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${StackPrefix}-ingest-lambda-errors-alarm"
+      AlarmDescription: Triggers when bks-ingest-lambda records 1 or more invocation errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BksIngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  IngestFunctionArn:
+    Description: ARN of the BKS Ingest Lambda function
+    Value: !GetAtt BksIngestFunction.Arn
+  EnrichFunctionArn:
+    Description: ARN of the BKS Enrichment Lambda function
+    Value: !GetAtt BksEnrichFunction.Arn
