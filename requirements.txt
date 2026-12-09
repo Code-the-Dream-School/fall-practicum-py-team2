@@ -16,3 +16,4 @@ pytest>=8.2
 supabase>=2.0
 openai==3.46.0
 scikit-learn==1.9.1
+boto3==1.44.18
