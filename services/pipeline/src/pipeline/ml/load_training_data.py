@@ -1,5 +1,4 @@
 import os
-from duckdb import df
 import pandas as pd
 from dotenv import load_dotenv
 from supabase import create_client
@@ -9,7 +8,7 @@ from pathlib import Path
 # Downloading historical bike station records from Supabase
 # Using pagination to retrieve all records for ML training
 
-def load_raw_history():
+def load_raw_history(since=None):
     """
     Downloading historical bike station data from Supabase
     for preparing the KAN-28 machine learning training dataset.
@@ -36,11 +35,21 @@ def load_raw_history():
     # Downloading historical records in batches until reaching the last page
     while True:
 
-        # Requesting one batch using a consistent sorting order
-        response = (
+
+        # Preparing the database query
+        query = (
             db.schema("raw")
             .table("stations_raw")
             .select("*")
+        )
+
+        # Filtering records by timestamp when provided
+        if since is not None:
+            query = query.gte("last_reported", since)
+
+        # Requesting one batch using a consistent sorting order
+        response = (
+            query
             .order("station_id")
             .order("last_reported")
             .range(start, start + page_size - 1)
@@ -237,8 +246,8 @@ def prepare_ml_features(df):
     # Extracting the reporting day of the week
     df["day_of_week"] = df["last_reported"].dt.dayofweek
 
-    
-    
+
+
     # Selecting current station information and historical trend features
     # Excluding future observations to prevent data leakage
     feature_columns = [
@@ -273,7 +282,7 @@ def prepare_ml_features(df):
 # Splitting ML examples into training and testing datasets
 # Using different reporting dates to reduce data leakage
 def split_training_testing(df):
-    
+
     """
     Splitting station observations by reporting date.
     Training on November 10 and 11.
