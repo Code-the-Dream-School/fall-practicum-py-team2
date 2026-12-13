@@ -5,8 +5,13 @@ from pipeline.transform.transform_gold import transform_and_load_to_gold
 from pipeline.ml.load_training_data import (
     add_historical_features,
     prepare_ml_features,
+    remove_duplicate_reports,
 )
 from pipeline.ml.train_model import load_model, predict_availability
+
+# Defining an exception for outdated station data
+class StaleDataError(ValueError):
+    pass
 
 # Transforming prepared station observations into ML predictions
 def transform_ml(df, model_path, require_fresh=True):
@@ -47,10 +52,20 @@ def transform_ml(df, model_path, require_fresh=True):
 
     # Rejecting outdated or future-dated station reports
     if require_fresh and not (0 <= newest_report_age <= 10):
-        raise ValueError(
+        raise StaleDataError(
             "Station data must be between 0 and 10 minutes old "
             "for live predictions."
         )
+
+    # Standardizing collection timestamps
+    result["collected_at"] = pd.to_datetime(
+        result["collected_at"],
+        utc=True,
+        errors="coerce"
+    )
+
+    # Removing duplicate station reports
+    result = remove_duplicate_reports(result)
 
     # Preparing historical bike changes from previous station reports
     result = add_historical_features(result)
@@ -71,14 +86,16 @@ def transform_ml(df, model_path, require_fresh=True):
     .copy()
     )
 
+    # Selecting the reference time based on the prediction mode
+    freshness_time = current_time if require_fresh else reference_time
+
     # Calculating how old each station report is
     report_age = (
-    reference_time - result["last_reported"]
+        freshness_time - result["last_reported"]
     ).dt.total_seconds() / 60
 
-    # Keeping stations reported within the last 10 dataset minutes
-    result = result[report_age <= 10].copy()
-
+    # Keeping station reports between 0 and 10 minutes old
+    result = result[report_age.between(0, 10)].copy()
     # Returning the latest station predictions
     return result
 
@@ -123,14 +140,17 @@ def run_gold_to_ml(model_path, require_fresh=True):
     return predictions_df
 
 # Loading complete station history for ML processing
-def load_complete_station_history():
+def load_complete_station_history(since=None):
     """
     Loading all available Raw station observations
     instead of the first 1,000 records.
     """
 
     # Downloading historical station observations
-    df = load_raw_history()
+    df = load_raw_history(since=since)
+    # Checking whether station history is empty
+    if df.empty:
+        return df
 
     # Converting report timestamps to UTC
     df["last_reported"] = pd.to_datetime(
@@ -177,7 +197,7 @@ def add_gold_availability(df):
     )
 
     # Returning station history with Gold availability
-        # Assigning Gold availability categories
+    # Assigning Gold availability categories
     result["availability_status"] = pd.cut(
         result["availability"],
         bins=[-float("inf"), 0, 20, 90, float("inf")],
@@ -190,7 +210,7 @@ def add_gold_availability(df):
         result["availability"] >= 90,
         "availability_status"
     ] = "full"
-        # Sorting station observations by collection time
+    # Sorting station observations by collection time
     result["collected_at"] = pd.to_datetime(
         result["collected_at"],
         utc=True,
@@ -211,7 +231,7 @@ def add_gold_availability(df):
             ).mean().round(2)
         )
     )
-        # Calculating bike availability changes between observations
+    # Calculating bike availability changes between observations
     result["bike_availability_change"] = (
         result.groupby("station_id")["num_bikes_available"]
         .diff()
@@ -221,14 +241,28 @@ def add_gold_availability(df):
     return result
 
 # Combining complete Gold analytics with ML predictions
-def run_complete_gold_to_ml(model_path, require_fresh=True):
+def run_complete_gold_to_ml(
+    model_path,
+    require_fresh=True,
+    strict_errors=False,
+    history_minutes=None
+):
     """
     Generating Gold analytics and ML predictions
     from the complete station history.
     """
 
-    # Loading all available historical station observations
-    raw_df = load_complete_station_history()
+    # Calculating the starting timestamp for recent observations
+    since = None
+
+    if history_minutes is not None:
+        since = (
+            pd.Timestamp.now(tz="UTC")
+            - pd.Timedelta(minutes=history_minutes)
+        ).isoformat()
+
+    # Loading historical station observations
+    raw_df = load_complete_station_history(since=since)
 
     # Checking whether any station records were downloaded
     if raw_df.empty:
@@ -246,11 +280,19 @@ def run_complete_gold_to_ml(model_path, require_fresh=True):
             require_fresh=require_fresh
         )
 
-    # Handling unavailable ML predictions without losing Gold data
-    except ValueError as error:
+
+    # Handling outdated station data
+    except StaleDataError as error:
         print(f"ML predictions skipped: {error}")
         return gold_df
 
+    # Handling unexpected processing errors
+    except ValueError as error:
+        if strict_errors:
+            raise
+
+        print(f"ML predictions skipped: {error}")
+        return gold_df
     # Reporting the number of station predictions
     print("Gold-to-ML predictions:", len(predictions_df))
 

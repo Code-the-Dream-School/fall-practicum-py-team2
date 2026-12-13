@@ -19,6 +19,7 @@ def sample_stations():
         {
             # Station 101: 0% - empty
             "station_id": "101",
+            "collected_at": "2026-11-24T08:00:00",
             "lat": 42.36,
             "lon": -71.06,
             "capacity": 10,
@@ -28,6 +29,7 @@ def sample_stations():
 
         {   # Station 102: 20% - low
             "station_id": "102",
+            "collected_at": "2026-10-14T08:00:00",
             "lat": 42.37,
             "lon": -71.07,
             "capacity": 10,
@@ -36,6 +38,7 @@ def sample_stations():
         },
         {   # Station 103: 50% - healthy
             "station_id": "103",
+            "collected_at": "2026-10-02T08:00:00",
             "lat": 42.38,
             "lon": -71.08,
             "capacity": 10,
@@ -44,6 +47,7 @@ def sample_stations():
         },
         {   # Station 104: 90% - full
             "station_id": "104",
+            "collected_at": "2026-11-14T08:00:00",
             "lat": 42.39,
             "lon": -71.09,
             "capacity": 10,     
@@ -115,6 +119,7 @@ def test_transform_missing_station_id():
     # Sample station without station_id
     invalid_stations = [
         {
+            "collected_at": "2026-10-24T08:00:00",
             "lat": 42.36,
             "lon": -71.06,
             "capacity": 10,
@@ -145,6 +150,7 @@ def test_transform_skips_missing_station_id(sample_stations):
     # invalid station
     invalid_station = {
         "station_id": None,
+        "collected_at": "2026-10-24T08:00:00",
         "lat": 42.40,
         "lon": -71.10,
         "capacity": 10,
@@ -177,6 +183,7 @@ def test_transform_skips_missing_lat(sample_stations):
     # Create a station with missing latitude
     invalid_station = {
         "station_id": "105",
+        "collected_at": "2026-10-24T08:00:00",
         "lat": None,
         "lon": -71.10,
         "capacity": 10,
@@ -214,6 +221,7 @@ def test_transform_invalid_bike_count():
     invalid_stations = [
         {
             "station_id": "105",
+            "collected_at": "2026-10-24T08:00:00",
             "lat": 42.40,
             "lon": -71.10,
             "capacity": 10,
@@ -318,6 +326,7 @@ def test_transform_bike_and_ebike_rates():
     stations = [
         {
             "station_id": "106",
+            "collected_at": "2026-10-24T08:00:00",
             "lat": 42.36,
             "lon": -71.06,
             "capacity": 20,

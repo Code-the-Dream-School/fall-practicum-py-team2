@@ -1,0 +1,29 @@
+# Excluding all files by default
+**
+
+# Including the ML dependencies
+!requirements-ml.txt
+
+# Including the ML Lambda handler
+!ml_lambda_handler.py
+
+# Including the pipeline source code
+!src/
+!src/pipeline/
+!src/pipeline/**
+
+# Including the trained ML model
+!models/
+!models/bike_availability_model.joblib
+
+# Excluding sensitive files and Python cache
+**/.env
+**/.env.*
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+
+# Excluding local datasets and documentation
+**/*.json
+**/*.csv
+**/*.md
