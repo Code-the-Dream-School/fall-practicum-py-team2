@@ -35,8 +35,11 @@ Use these docs when deploying, scheduling, auditing costs, or managing AWS infra
 - `deployment/eventbridge_schedule.md`
 - `deployment/deployment_notes.md`
 - `deployment/ci_cd_deploy.md`
+- `deployment/dead_letter_queue.md`
+- `deployment/ml_lambda.md`
 - `deployment/cost_teardown.md`
 - `deployment/sam_iac.md`
+
 
 
 ## Milestones

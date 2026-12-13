@@ -2,8 +2,9 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Bay Area Bike Share (BKS) Serverless Pipeline (KAN-47).
-  Defines ingest and LLM enrichment Lambda functions, disabled EventBridge schedules,
-  CloudWatch log groups/alarms, and least-privilege SSM Parameter Store IAM policies.
+  Defines ingest, LLM enrichment, and container-based ML prediction Lambda functions,
+  SQS dead-letter queue (KAN-45), disabled EventBridge schedules, CloudWatch log groups/alarms,
+  and least-privilege SSM Parameter Store IAM policies.
 
 Parameters:
   StackPrefix:
@@ -20,9 +21,6 @@ Parameters:
 
 Globals:
   Function:
-    Runtime: python3.11
-    CodeUri: services/pipeline/
-    MemorySize: 512
     Architectures:
       - x86_64
     Environment:
@@ -31,15 +29,32 @@ Globals:
 
 Resources:
   # ---------------------------------------------------------------------------
-  # 1. Ingest Lambda & Schedule
+  # 1. Dead-Letter Queue for Ingest Lambda & Scheduler (KAN-45)
+  # ---------------------------------------------------------------------------
+  BksIngestDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${StackPrefix}-ingest-dlq"
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 30
+      SqsManagedSseEnabled: true
+
+  # ---------------------------------------------------------------------------
+  # 2. Ingest Lambda & Schedule (KAN-32, KAN-36, KAN-45)
   # ---------------------------------------------------------------------------
   BksIngestFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${StackPrefix}-ingest-lambda"
+      Runtime: python3.11
+      CodeUri: services/pipeline/
       Handler: lambda_handler.lambda_handler
+      MemorySize: 512
       Timeout: 60
       Description: Extracts Bay Area Bike Share GBFS feeds, loads raw data, and writes Gold snapshots to Supabase.
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt BksIngestDeadLetterQueue.Arn
       Policies:
         - Statement:
             - Sid: ReadSupabaseSSMParameters
@@ -50,6 +65,11 @@ Resources:
               Resource:
                 - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_URL"
                 - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_KEY"
+            - Sid: SendFailedEventsToDLQ
+              Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt BksIngestDeadLetterQueue.Arn
       Events:
         IngestSchedule:
           Type: ScheduleV2
@@ -59,6 +79,8 @@ Resources:
             ScheduleExpression: rate(4 hours)
             State: !Ref ScheduleState
             Input: '{"source": "eventbridge"}'
+            DeadLetterConfig:
+              Arn: !GetAtt BksIngestDeadLetterQueue.Arn
 
   BksIngestLogGroup:
     Type: AWS::Logs::LogGroup
@@ -67,13 +89,16 @@ Resources:
       RetentionInDays: 7
 
   # ---------------------------------------------------------------------------
-  # 2. LLM Station Enrichment Lambda & Schedule
+  # 3. LLM Station Enrichment Lambda & Schedule (KAN-34, KAN-36)
   # ---------------------------------------------------------------------------
   BksEnrichFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${StackPrefix}-enrich-lambda"
+      Runtime: python3.11
+      CodeUri: services/pipeline/
       Handler: enrich_lambda_handler.lambda_handler
+      MemorySize: 512
       Timeout: 180
       Description: Idempotently enriches un-enriched BKS stations in Supabase using LLM APIs.
       Policies:
@@ -105,7 +130,41 @@ Resources:
       RetentionInDays: 7
 
   # ---------------------------------------------------------------------------
-  # 3. CloudWatch Error Alarm for Ingest Lambda
+  # 4. ML Classifier Container Lambda (KAN-46 — Manual Invocation)
+  # ---------------------------------------------------------------------------
+  BksMlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${StackPrefix}-ml-lambda"
+      PackageType: Image
+      MemorySize: 1024
+      Timeout: 120
+      EphemeralStorage:
+        Size: 512
+      Description: Runs Random Forest bike-availability predictions using a Docker container image.
+      Policies:
+        - Statement:
+            - Sid: ReadSupabaseSSMParametersForML
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParameters
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_URL"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bks/SUPABASE_KEY"
+    Metadata:
+      DockerTag: v1
+      DockerContext: ./services/pipeline
+      Dockerfile: Dockerfile.ml
+
+  BksMlLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${StackPrefix}-ml-lambda"
+      RetentionInDays: 7
+
+  # ---------------------------------------------------------------------------
+  # 5. CloudWatch Error Alarm for Ingest Lambda (KAN-35)
   # ---------------------------------------------------------------------------
   BksIngestErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -128,6 +187,12 @@ Outputs:
   IngestFunctionArn:
     Description: ARN of the BKS Ingest Lambda function
     Value: !GetAtt BksIngestFunction.Arn
+  IngestDeadLetterQueueUrl:
+    Description: URL of the SQS Dead-Letter Queue for failed ingest events
+    Value: !Ref BksIngestDeadLetterQueue
   EnrichFunctionArn:
     Description: ARN of the BKS Enrichment Lambda function
     Value: !GetAtt BksEnrichFunction.Arn
+  MlFunctionArn:
+    Description: ARN of the BKS ML Classifier Container Lambda function
+    Value: !GetAtt BksMlFunction.Arn
