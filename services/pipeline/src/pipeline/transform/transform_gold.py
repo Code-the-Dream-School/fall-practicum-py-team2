@@ -177,10 +177,12 @@ def transform_and_load_to_gold():
         return df
 
     records = new_df[gold_columns].to_dict(orient="records")
+    records = list({(r["station_id"], r["collected_at"]): r for r in records}.values())
     response = (supabase.schema("gold")
-                .table("enriched_bks")
-                .upsert(records, on_conflict="station_id,collected_at", count="exact")
-                .execute())
+        .table("enriched_bks")
+        .upsert(records, on_conflict="station_id,collected_at", count="exact")
+        .execute())
+
     print(f"{response.count} rows upserted to gold.enriched_bks")
 
     # 13. Temporarily return the dataframe locally until KAN-13 (Alevtina's schema cache) is deployed live
