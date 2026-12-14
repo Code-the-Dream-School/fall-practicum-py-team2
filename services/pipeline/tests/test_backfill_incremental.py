@@ -17,7 +17,7 @@ def test_incremental():
 ]
     
     fake_supabase = MagicMock()
-    fake_supabase.schema.return_value.table.return_value.select.return_value.execute.return_value.data = enriched_records
+    fake_supabase.schema.return_value.table.return_value.select.return_value.gte.return_value.range.return_value.execute.return_value.data = enriched_records    
     result = increment_load(fake_supabase, raw_records)
     assert len(result) == 2
     assert result == expected_records
@@ -30,8 +30,7 @@ def test_incremental_after_backfill():
     ]
 
     fake_supabase = MagicMock()
-    fake_supabase.schema.return_value.table.return_value.select.return_value.execute.return_value.data = backfilled_records
-
+    fake_supabase.schema.return_value.table.return_value.select.return_value.gte.return_value.range.return_value.execute.return_value.data = backfilled_records
     result = increment_load(fake_supabase, backfilled_records)
 
     assert result == []
