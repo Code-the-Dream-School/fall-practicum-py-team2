@@ -3,6 +3,8 @@ import pandas as pd
 import numpy as np
 from dotenv import load_dotenv
 from supabase import create_client
+from datetime import timedelta
+
 
 from pipeline.transform.increment import increment_load
 
@@ -26,17 +28,58 @@ def transform_and_load_to_gold():
     global supabase
     supabase = create_client(supabase_url, supabase_key)
     
-    # 3. Download the raw tracking records Gaby is inserting
+    # 3. Download recent raw tracking records (24h lookback before latest gold row so 3-period rolling window stays accurate)
     print("Querying raw input logs straight from Supabase cloud database...")
-    response = supabase.schema("raw").table("stations_raw").select("*").execute()
-    raw_df = pd.DataFrame(response.data)
+    latest_gold = (
+        supabase.schema("gold")
+        .table("enriched_bks")
+        .select("collected_at")
+        .order("collected_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+
+    cutoff_iso = None
+    if isinstance(latest_gold.data, list) and latest_gold.data:
+        latest_dt = pd.to_datetime(latest_gold.data[0]["collected_at"], utc=True)
+        cutoff_iso = (latest_dt - timedelta(hours=24)).isoformat()
+
+
+    raw_records = []
+    offset = 0
+    batch_size = 1000
+    while True:
+        query = supabase.schema("raw").table("stations_raw").select("*")
+        if cutoff_iso:
+            query = (
+                query.order("collected_at", desc=False)
+                .gte("collected_at", cutoff_iso)
+                .range(offset, offset + batch_size - 1)
+            )
+        else:
+            # First run when gold is empty (or unit test mocks without .order/.range)
+            res = query.execute()
+            if isinstance(res.data, list) and len(res.data) < batch_size:
+                raw_records = res.data
+                break
+            query = query.order("collected_at", desc=False).range(offset, offset + batch_size - 1)
+
+        batch_resp = query.execute()
+        batch = batch_resp.data if isinstance(batch_resp.data, list) else []
+        raw_records.extend(batch)
+        if len(batch) < batch_size:
+            break
+        offset += batch_size
+
+    raw_df = pd.DataFrame(raw_records)
+
     
     if raw_df.empty:
         print("Warning: Target database raw input table is currently empty.")
         return raw_df
 
     # 4. Only handle data that has not yet been transformed
-    new_rows = increment_load(supabase, response.data)
+    new_rows = increment_load(supabase, raw_records)
     new_keys = {(row["station_id"], row["collected_at"]) for row in new_rows}
 
     df = raw_df
